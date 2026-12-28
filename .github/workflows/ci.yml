@@ -30,12 +30,7 @@ jobs:
         run: dart pub get
 
       - name: Check formatting
-        run: |
-          if ! dart format --output=none --set-exit-if-changed .; then
-            dart format .
-            git diff
-            exit 1
-          fi
+        run: dart format --output=none --set-exit-if-changed .
 
       - name: Static analysis
         run: dart analyze --fatal-infos

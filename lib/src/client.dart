@@ -139,15 +139,13 @@ class SpicyClient {
       '/api/v1/jobs/recordInfo',
       <String, String>{'taskId': trimmed},
     );
-    final response = await _httpClient
-        .get(
-          uri,
-          headers: <String, String>{
-            'Authorization': 'Bearer $key',
-            'Accept': 'application/json',
-          },
-        )
-        .timeout(_timeout);
+    final response = await _httpClient.get(
+      uri,
+      headers: <String, String>{
+        'Authorization': 'Bearer $key',
+        'Accept': 'application/json',
+      },
+    ).timeout(_timeout);
     final data = _decodeEnvelope(response);
     return TaskRecord.fromJson(data);
   }

@@ -1,0 +1,25 @@
+name: spicyapi
+description: >-
+  Pure Dart client for SpicyAPI generative media, USD job quoting, async task
+  polling, and OpenAI-compatible chat completions.
+version: 0.1.0
+homepage: https://spicyapi.ai
+repository: https://github.com/spicyapi-ai/spicyapi-dart
+documentation: https://docs.spicyapi.ai
+issue_tracker: https://github.com/spicyapi-ai/spicyapi-dart/issues
+topics:
+  - ai
+  - api
+  - image-generation
+  - video-generation
+  - llm
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  http: ^1.2.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

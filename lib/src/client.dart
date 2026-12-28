@@ -230,22 +230,19 @@ class SpicyClient {
 
     if (status < 200 || status >= 300) {
       if (envelope != null) {
-        final msg = (envelope['msg'] as String?)?.trim();
+        final msg = _nonEmpty(
+          envelope['msg'] as String?,
+          'Request failed with HTTP $status',
+        );
         throw SpicyApiException(
           statusCode: status,
           code: envelope['code']?.toString(),
-          message: (msg != null && msg.isNotEmpty)
-              ? msg
-              : 'Request failed with HTTP $status',
+          message: msg,
           requestId: envelope['request_id'] as String?,
         );
       }
-      throw SpicyApiException(
-        statusCode: status,
-        message: bodyText.isNotEmpty
-            ? bodyText
-            : 'Request failed with HTTP $status',
-      );
+      final fallback = _nonEmpty(bodyText, 'Request failed with HTTP $status');
+      throw SpicyApiException(statusCode: status, message: fallback);
     }
 
     if (envelope == null) {
@@ -257,13 +254,14 @@ class SpicyClient {
 
     final envelopeCode = envelope['code'];
     if (envelopeCode != 200) {
-      final msg = (envelope['msg'] as String?)?.trim();
+      final msg = _nonEmpty(
+        envelope['msg'] as String?,
+        'Unexpected API envelope code $envelopeCode',
+      );
       throw SpicyApiException(
         statusCode: status,
         code: envelopeCode?.toString(),
-        message: (msg != null && msg.isNotEmpty)
-            ? msg
-            : 'Unexpected API envelope code $envelopeCode',
+        message: msg,
         requestId: envelope['request_id'] as String?,
       );
     }
@@ -295,21 +293,19 @@ class SpicyClient {
   }
 
   SpicyApiException _parseChatError(int statusCode, String bodyText) {
+    final defaultMsg = 'Chat completion failed with HTTP $statusCode';
     if (bodyText.isNotEmpty) {
       try {
         final parsed = jsonDecode(bodyText);
         if (parsed is Map<String, dynamic>) {
           final errorObj = parsed['error'];
           if (errorObj is Map<String, dynamic>) {
-            final msg = (errorObj['message'] as String?)?.trim();
-            final code =
-                errorObj['code']?.toString() ?? errorObj['type']?.toString();
+            final msg = _nonEmpty(errorObj['message'] as String?, defaultMsg);
+            final rawCode = errorObj['code'] ?? errorObj['type'];
             return SpicyApiException(
               statusCode: statusCode,
-              code: code,
-              message: (msg != null && msg.isNotEmpty)
-                  ? msg
-                  : 'Chat completion failed with HTTP $statusCode',
+              code: rawCode?.toString(),
+              message: msg,
               requestId: parsed['request_id'] as String?,
             );
           }
@@ -320,10 +316,16 @@ class SpicyClient {
     }
     return SpicyApiException(
       statusCode: statusCode,
-      message: bodyText.isNotEmpty
-          ? bodyText
-          : 'Chat completion failed with HTTP $statusCode',
+      message: _nonEmpty(bodyText, defaultMsg),
     );
+  }
+
+  static String _nonEmpty(String? value, String fallback) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return fallback;
+    }
+    return trimmed;
   }
 
   static String? _normalizeOptional(String? value) {

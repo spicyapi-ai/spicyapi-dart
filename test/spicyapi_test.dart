@@ -103,8 +103,7 @@ void main() {
       expect(quote.currency, equals('USD'));
     });
 
-    test('createTask forwards idempotency, retention, and wait query',
-        () async {
+    test('createTask sends idempotency, retention, and wait query', () async {
       late http.Request captured;
       final mockClient = MockClient((request) async {
         captured = request;
@@ -265,8 +264,7 @@ void main() {
       expect(response.usage?.totalTokens, equals(12));
     });
 
-    test('surfaces SpicyApiException with status, code, and requestId',
-        () async {
+    test('surfaces SpicyApiException with status and requestId', () async {
       final mockClient = MockClient((request) async {
         return http.Response(
           jsonEncode(<String, dynamic>{
@@ -285,7 +283,10 @@ void main() {
 
       await expectLater(
         () => client.quote(
-          const QuoteRequest(model: 'example/model', input: <String, dynamic>{}),
+          const QuoteRequest(
+            model: 'example/model',
+            input: <String, dynamic>{},
+          ),
         ),
         throwsA(
           isA<SpicyApiException>()
@@ -296,8 +297,7 @@ void main() {
       );
     });
 
-    test('throws StateError when authenticated endpoint lacks apiKey',
-        () async {
+    test('throws StateError when endpoint lacks apiKey', () async {
       final mockClient = MockClient((request) async {
         fail('Network should not be called without apiKey');
       });

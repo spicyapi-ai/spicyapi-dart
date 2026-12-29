@@ -5,7 +5,7 @@ description: >-
 version: 0.1.0
 homepage: https://spicyapi.ai
 repository: https://github.com/spicyapi-ai/spicyapi-dart
-documentation: https://docs.spicyapi.ai
+documentation: https://spicyapi.ai/docs
 issue_tracker: https://github.com/spicyapi-ai/spicyapi-dart/issues
 topics:
   - ai

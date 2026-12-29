@@ -5,7 +5,7 @@ video, audio, and chat models with upfront USD quoting and asynchronous task
 execution.
 
 - Platform: <https://spicyapi.ai>
-- Documentation: <https://docs.spicyapi.ai>
+- Documentation: <https://spicyapi.ai/docs>
 - Support: `support@spicyapi.ai`
 
 Because this package depends only on `package:http` and uses zero `dart:io`

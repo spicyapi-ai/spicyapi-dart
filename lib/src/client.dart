@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -24,9 +25,11 @@ class SpicyClient {
     Duration timeout = const Duration(seconds: 30),
   })  : _apiKey = _normalizeOptional(apiKey),
         _baseUrl = _normalizeBaseUrl(baseUrl),
+        _timeout = timeout > Duration.zero
+            ? timeout
+            : throw ArgumentError('timeout must be positive'),
         _httpClient = httpClient ?? http.Client(),
-        _ownsClient = httpClient == null,
-        _timeout = timeout;
+        _ownsClient = httpClient == null;
 
   final String? _apiKey;
   final String _baseUrl;
@@ -47,8 +50,7 @@ class SpicyClient {
       if (_apiKey != null) 'Authorization': 'Bearer $_apiKey',
     };
 
-    final response =
-        await _httpClient.get(uri, headers: headers).timeout(_timeout);
+    final response = await _send(_httpClient.get(uri, headers: headers));
     final data = _decodeEnvelope(response);
     return CatalogResponse.fromJson(data);
   }
@@ -57,18 +59,28 @@ class SpicyClient {
   Future<TaskQuote> quote(QuoteRequest request) async {
     final key = _requireApiKey();
     final uri = _buildUri('/api/v1/jobs/quote');
-    final response = await _httpClient
-        .post(
-          uri,
-          headers: <String, String>{
-            'Authorization': 'Bearer $key',
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(request.toJson()),
-        )
-        .timeout(_timeout);
+    final response = await _send(_httpClient.post(
+      uri,
+      headers: <String, String>{
+        'Authorization': 'Bearer $key',
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode(request.toJson()),
+    ));
     final data = _decodeEnvelope(response);
+    if (data['currency'] != 'USD' ||
+        data['quoteId'] is! String ||
+        (data['quoteId'] as String).trim().isEmpty ||
+        !_validUsd(data['estimatedCost']) ||
+        !_validUsd(data['maxCharge']) ||
+        (data['expectedCharge'] != null &&
+            !_validUsd(data['expectedCharge']))) {
+      throw _error(
+        statusCode: response.statusCode,
+        message: 'Expected a valid USD quote',
+      );
+    }
     return TaskQuote.fromJson(data);
   }
 
@@ -78,6 +90,14 @@ class SpicyClient {
     CreateTaskOptions? options,
   }) async {
     final key = _requireApiKey();
+    if (request.expectedCost != null && !_validUsd(request.expectedCost)) {
+      throw ArgumentError(
+        'expectedCost must be a non-negative USD decimal with at most nine fractional digits',
+      );
+    }
+    if (request.quoteId?.trim().isEmpty ?? false) {
+      throw ArgumentError('quoteId must not be empty');
+    }
     final waitSeconds = options?.waitSeconds;
     if (waitSeconds != null && waitSeconds < 0) {
       throw ArgumentError.value(
@@ -120,9 +140,10 @@ class SpicyClient {
       }
     }
 
-    final response = await _httpClient
-        .post(uri, headers: headers, body: jsonEncode(request.toJson()))
-        .timeout(effectiveTimeout);
+    final response = await _send(
+        _httpClient.post(uri,
+            headers: headers, body: jsonEncode(request.toJson())),
+        effectiveTimeout);
     final data = _decodeEnvelope(response);
     return CreateTaskResponse.fromJson(data);
   }
@@ -139,13 +160,13 @@ class SpicyClient {
       '/api/v1/jobs/recordInfo',
       <String, String>{'taskId': trimmed},
     );
-    final response = await _httpClient.get(
+    final response = await _send(_httpClient.get(
       uri,
       headers: <String, String>{
         'Authorization': 'Bearer $key',
         'Accept': 'application/json',
       },
-    ).timeout(_timeout);
+    ));
     final data = _decodeEnvelope(response);
     return TaskRecord.fromJson(data);
   }
@@ -167,9 +188,8 @@ class SpicyClient {
       headers['Idempotency-Key'] = idem;
     }
 
-    final response = await _httpClient
-        .post(uri, headers: headers, body: jsonEncode(request.toJson()))
-        .timeout(_timeout);
+    final response = await _send(_httpClient.post(uri,
+        headers: headers, body: jsonEncode(request.toJson())));
 
     final bodyText = response.body.trim();
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -189,6 +209,45 @@ class SpicyClient {
   void close() {
     if (_ownsClient) {
       _httpClient.close();
+    }
+  }
+
+  static final _usd = RegExp(r'^[0-9]+(?:\.[0-9]{1,9})?$');
+
+  static bool _validUsd(Object? value) =>
+      value is String && _usd.hasMatch(value);
+
+  String _redact(String value) {
+    final key = _apiKey;
+    return key == null ? value : value.replaceAll(key, '[REDACTED]');
+  }
+
+  SpicyApiException _error({
+    required int statusCode,
+    required String message,
+    String? code,
+    String? requestId,
+  }) =>
+      SpicyApiException(
+        statusCode: statusCode,
+        message: _redact(message),
+        code: code == null ? null : _redact(code),
+        requestId: requestId == null ? null : _redact(requestId),
+      );
+
+  Future<http.Response> _send(
+    Future<http.Response> request, [
+    Duration? timeout,
+  ]) async {
+    try {
+      return await request.timeout(timeout ?? _timeout);
+    } on http.ClientException catch (error) {
+      if (_apiKey == null || !error.toString().contains(_apiKey)) rethrow;
+      throw http.ClientException(_redact(error.message));
+    } on TimeoutException catch (error) {
+      if (_apiKey == null || !error.toString().contains(_apiKey)) rethrow;
+      throw TimeoutException(
+          _redact(error.message ?? 'Request timed out'), error.duration);
     }
   }
 
@@ -229,22 +288,22 @@ class SpicyClient {
     if (status < 200 || status >= 300) {
       if (envelope != null) {
         final msg = _nonEmpty(
-          envelope['msg'] as String?,
+          envelope['msg']?.toString(),
           'Request failed with HTTP $status',
         );
-        throw SpicyApiException(
+        throw _error(
           statusCode: status,
           code: envelope['code']?.toString(),
           message: msg,
-          requestId: envelope['request_id'] as String?,
+          requestId: envelope['request_id']?.toString(),
         );
       }
       final fallback = _nonEmpty(bodyText, 'Request failed with HTTP $status');
-      throw SpicyApiException(statusCode: status, message: fallback);
+      throw _error(statusCode: status, message: fallback);
     }
 
     if (envelope == null) {
-      throw SpicyApiException(
+      throw _error(
         statusCode: status,
         message: 'Expected a JSON object envelope from SpicyAPI',
       );
@@ -253,23 +312,23 @@ class SpicyClient {
     final envelopeCode = envelope['code'];
     if (envelopeCode != 200) {
       final msg = _nonEmpty(
-        envelope['msg'] as String?,
+        envelope['msg']?.toString(),
         'Unexpected API envelope code $envelopeCode',
       );
-      throw SpicyApiException(
+      throw _error(
         statusCode: status,
         code: envelopeCode?.toString(),
         message: msg,
-        requestId: envelope['request_id'] as String?,
+        requestId: envelope['request_id']?.toString(),
       );
     }
 
     final data = envelope['data'];
     if (data is! Map<String, dynamic>) {
-      throw SpicyApiException(
+      throw _error(
         statusCode: status,
         message: 'Response envelope succeeded without a JSON data object',
-        requestId: envelope['request_id'] as String?,
+        requestId: envelope['request_id']?.toString(),
       );
     }
     return data;
@@ -284,7 +343,7 @@ class SpicyClient {
     } on FormatException {
       // Fall through to structured exception below.
     }
-    throw SpicyApiException(
+    throw _error(
       statusCode: statusCode,
       message: 'Expected a JSON object response from SpicyAPI',
     );
@@ -298,13 +357,13 @@ class SpicyClient {
         if (parsed is Map<String, dynamic>) {
           final errorObj = parsed['error'];
           if (errorObj is Map<String, dynamic>) {
-            final msg = _nonEmpty(errorObj['message'] as String?, defaultMsg);
+            final msg = _nonEmpty(errorObj['message']?.toString(), defaultMsg);
             final rawCode = errorObj['code'] ?? errorObj['type'];
-            return SpicyApiException(
+            return _error(
               statusCode: statusCode,
               code: rawCode?.toString(),
               message: msg,
-              requestId: parsed['request_id'] as String?,
+              requestId: parsed['request_id']?.toString(),
             );
           }
         }
@@ -312,7 +371,7 @@ class SpicyClient {
         // Ignore and fall back to raw text.
       }
     }
-    return SpicyApiException(
+    return _error(
       statusCode: statusCode,
       message: _nonEmpty(bodyText, defaultMsg),
     );
@@ -338,12 +397,15 @@ class SpicyClient {
     final trimmed = value.trim().replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
-        !uri.hasScheme ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        trimmed.contains(RegExp(r'\s')) ||
         (uri.scheme != 'https' && uri.scheme != 'http')) {
-      throw ArgumentError.value(
-        value,
-        'baseUrl',
-        'must be an absolute http:// or https:// URL',
+      throw ArgumentError(
+        'baseUrl must be an HTTP(S) URL without credentials, query or fragment',
       );
     }
     return trimmed;

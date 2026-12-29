@@ -4,7 +4,7 @@
 /// Web, and Windows) with zero `dart:io` dependencies.
 ///
 /// Full API guides and endpoint references are published at
-/// <https://docs.spicyapi.ai>.
+/// <https://spicyapi.ai/docs>.
 library;
 
 export 'src/client.dart';
